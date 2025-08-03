@@ -1,0 +1,178 @@
+const axios = require('axios');
+
+// Function to fetch stock data with retries
+async function fetchStockData() {
+  const maxRetries = 3;
+  const retryDelay = 2000; // 2 seconds
+  
+  const stockData = {
+    seeds: [],
+    gear: [],
+    eggs: []
+  };
+
+  // Helper function for retrying requests
+  async function makeRequest(url, attempt = 1) {
+    try {
+      const response = await axios.get(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+        },
+        timeout: 15000
+      });
+      return response.data;
+    } catch (error) {
+      if (attempt < maxRetries) {
+        console.log(`Retry ${attempt}/${maxRetries} after error:`, error.message);
+        await new Promise(resolve => setTimeout(resolve, retryDelay));
+        return makeRequest(url, attempt + 1);
+      }
+      throw error;
+    }
+  }
+
+  try {
+    // Fetch gear and seeds
+    console.log('Fetching gear and seeds data...');
+    const gearAndSeeds = await makeRequest('https://growagardenstock.com/api/stock?type=gear-seeds');
+    
+    if (gearAndSeeds && typeof gearAndSeeds === 'string') {
+      // Parse gear and seeds data
+      const items = gearAndSeeds.split(',');
+      items.forEach(item => {
+        const [itemStr] = item.split(':');
+        if (itemStr) {
+          const trimmedItem = itemStr.replace(/["{}]/g, '').trim();
+          if (trimmedItem.includes('*')) {
+            const name = trimmedItem.replace('*', '').trim();
+            if (name.toLowerCase().includes('seed')) {
+              stockData.seeds.push({ name, quantity: 1 });
+            } else {
+              stockData.gear.push({ name, quantity: 1 });
+            }
+          }
+        }
+      });
+    }
+
+    // Fetch eggs
+    console.log('Fetching eggs data...');
+    const eggsData = await makeRequest('https://growagardenstock.com/api/stock?type=egg');
+    
+    if (eggsData && typeof eggsData === 'string') {
+      // Parse eggs data
+      const items = eggsData.split(',');
+      items.forEach(item => {
+        const [itemStr] = item.split(':');
+        if (itemStr) {
+          const trimmedItem = itemStr.replace(/["{}]/g, '').trim();
+          if (trimmedItem.includes('*')) {
+            const name = trimmedItem.replace('*', '').trim();
+            stockData.eggs.push({ name, quantity: 1 });
+          }
+        }
+      });
+    }
+        
+        console.log('Processed data counts:', {
+          seeds: stockData.seeds.length,
+          gear: stockData.gear.length,
+          eggs: stockData.eggs.length
+        });
+      } else {
+        console.log('No valid data found in API response');
+      }
+
+      console.log('Gamersberg API scraped data:', stockData);
+      return stockData;
+      
+    } catch (error) {
+      console.error(`Error fetching from gamersberg.com API (attempt ${attempt}/${maxRetries}):`, error.message);
+      
+      if (attempt < maxRetries) {
+        console.log(`Retrying in ${retryDelay/1000} seconds...`);
+        await new Promise(resolve => setTimeout(resolve, retryDelay));
+      } else {
+        console.error('All attempts failed. Returning null.');
+        return null;
+      }
+    }
+  }
+}
+
+// Function to normalize and combine stock data
+function normalizeStockData(data) {
+  const normalizeName = (name) => {
+    // Remove prefixes like "Seeds", "Gear", "Egg" from the beginning
+    let cleanName = name.trim();
+    cleanName = cleanName.replace(/^(Seeds|Gear|Egg)/i, '').trim();
+    return cleanName.toLowerCase();
+  };
+  
+  // Remove duplicates and merge quantities
+  const normalizeCategory = (items) => {
+    const normalized = {};
+    
+    items.forEach(item => {
+      const key = normalizeName(item.name);
+      if (normalized[key]) {
+        // If same item exists, SUM the quantities (not take maximum)
+        // This ensures we get the total quantity from all sources
+        normalized[key].quantity += item.quantity;
+      } else {
+        // Store the clean name (without prefix) but keep original case for display
+        const cleanName = item.name.replace(/^(Seeds|Gear|Egg)/i, '').trim();
+        normalized[key] = {
+          name: cleanName,
+          quantity: item.quantity
+        };
+      }
+    });
+    
+    return Object.values(normalized);
+  };
+  
+  return {
+    seeds: normalizeCategory(data.seeds || []),
+    gear: normalizeCategory(data.gear || []),
+    eggs: normalizeCategory(data.eggs || [])
+  };
+}
+
+// Main function to get all stock data from Gamersberg API
+async function getAllStockData() {
+  try {
+    console.log('Fetching stock data from Gamersberg API...');
+    
+    // Fetch from Gamersberg API (only source)
+    const gamersbergData = await fetchGamersbergStock();
+    
+    if (gamersbergData) {
+      // Normalize and return data
+      const normalizedData = normalizeStockData(gamersbergData);
+      
+      console.log('New stock data detected:', normalizedData);
+      return normalizedData;
+    } else {
+      console.log('No data available from Gamersberg API - returning empty data');
+      return {
+        seeds: [],
+        gear: [],
+        eggs: []
+      };
+    }
+    
+  } catch (error) {
+    console.error('Error getting stock data:', error.message);
+    return {
+      seeds: [],
+      gear: [],
+      eggs: []
+    };
+  }
+}
+
+module.exports = {
+  fetchGamersbergStock,
+  getAllStockData
+}; 
